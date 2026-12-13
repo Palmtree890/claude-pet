@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+*.claude-pet.bak
+docs/assets/.scratch-config.json
+_site/

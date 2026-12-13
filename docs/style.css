@@ -1,0 +1,227 @@
+/* Claude Pet docs. Palette: desktop wallpaper, cool paper, navy ink, true-black island. */
+:root {
+  --wallpaper: #b8c2e6;
+  --wallpaper-deep: #a3afdb;
+  --paper: #eef0f8;
+  --ink: #1b1e33;
+  --slate: #5a6180;
+  --rule: #cfd4e8;
+  --island: #000;
+  --link: #2f3fb0;
+  --pixel: "Pixelify Sans", ui-monospace, monospace;
+  --text: "Atkinson Hyperlegible", system-ui, sans-serif;
+  --mono: ui-monospace, "DejaVu Sans Mono", monospace;
+  --frame-w: 184px;   /* one sprite frame at 4x */
+  --frame-h: 92px;
+  --frames: 24;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html { background: var(--paper); color: var(--ink); }
+body {
+  margin: 0;
+  font: 400 1.125rem/1.6 var(--text);
+  -webkit-font-smoothing: antialiased;
+}
+
+a { color: var(--link); text-underline-offset: 0.18em; }
+a:hover { color: var(--ink); }
+:focus-visible { outline: 3px solid var(--link); outline-offset: 3px; }
+
+.skip {
+  position: absolute; left: 1rem; top: -4rem;
+  background: var(--ink); color: var(--paper); padding: 0.5rem 0.9rem; z-index: 10;
+}
+.skip:focus { top: 1rem; }
+
+h1, h2, h3 { font-family: var(--pixel); font-weight: 700; line-height: 1.1; margin: 0; }
+h1 { font-size: clamp(2.4rem, 6vw, 3.6rem); letter-spacing: -0.01em; max-width: 19ch; }
+h2 { font-size: 2rem; margin-bottom: 0.75rem; }
+h3 { font-size: 1.25rem; font-weight: 500; margin-bottom: 0.2rem; }
+p { margin: 0 0 1rem; }
+
+code { font-family: var(--mono); font-size: 0.88em; }
+pre {
+  margin: 0 0 1rem; padding: 0.9rem 1.1rem; overflow-x: auto;
+  background: var(--ink); color: #e6e9f7; border-radius: 6px;
+  font-size: 0.95rem; line-height: 1.5;
+}
+pre code { font-size: inherit; }
+
+/* ---- the desktop + island demo ------------------------------------------ */
+.desk {
+  position: relative;
+  min-height: 390px;
+  background-color: var(--wallpaper);
+  background-image: radial-gradient(var(--wallpaper-deep) 1.5px, transparent 1.6px);
+  background-size: 22px 22px;
+  display: flex; flex-direction: column; align-items: center;
+  padding-bottom: 2.5rem;
+}
+
+.island {
+  --w: 440px; --h: 70px;
+  position: absolute; top: 0; left: 50%; transform: translateX(-50%); z-index: 1;
+  width: var(--w); height: var(--h);
+  max-width: calc(100vw - 32px);
+  padding: 0; border: 0; cursor: pointer;
+  background: var(--island); color: #fff;
+  border-radius: 0 0 32px 32px;
+  text-align: left; font: inherit;
+  overflow: hidden;
+  transition: width 260ms cubic-bezier(.2,.8,.2,1), height 260ms cubic-bezier(.2,.8,.2,1),
+              border-radius 260ms;
+}
+/* concave "ears" where the notch meets the top of the screen */
+.desk::before, .desk::after {
+  content: ""; position: absolute; top: 0; width: 14px; height: 14px;
+  background: radial-gradient(circle at var(--cx) 100%, transparent 13.5px, var(--island) 14px);
+  pointer-events: none;
+}
+.desk::before { --cx: 0%; right: calc(50% + var(--iw, 440px) / 2); }
+.desk::after  { --cx: 100%; left:  calc(50% + var(--iw, 440px) / 2); }
+
+.island.open { --w: 560px; --h: 268px; border-radius: 0 0 40px 40px; }
+
+.island-row { display: flex; align-items: center; height: 70px; padding-right: 22px; }
+.island .island-pet { flex: none; margin: -4px 4px 0 8px; --scale: 0.75; }
+.island-text { display: flex; flex-direction: column; min-width: 0; flex: 1; padding-left: 4px; }
+.island-label { font-weight: 700; font-size: 1rem; line-height: 1.2; color: var(--label, #9a9ba4); }
+.island-detail, .island-timer { font-size: 0.88rem; color: rgba(255,255,255,.6); }
+.island-detail { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.island-timer { flex: none; padding-left: 10px; font-variant-numeric: tabular-nums; }
+
+.island-more {
+  display: flex; flex-direction: column;
+  padding: 4px 26px 20px 28px;
+  opacity: 0; transition: opacity 160ms;
+}
+.island.open .island-more { opacity: 1; transition-delay: 120ms; }
+.island-title { font-weight: 700; font-size: 1.1rem; }
+.island-count { font-size: 0.85rem; color: #9a9ba4; margin-bottom: 8px; }
+.island-log { display: flex; flex-direction: column; gap: 5px; border-top: 1px solid rgba(255,255,255,.09); padding-top: 9px; }
+.log-row { display: flex; align-items: center; gap: 10px; font-size: 0.9rem; color: rgba(255,255,255,.85); }
+.log-row::before { content: ""; width: 6px; height: 6px; flex: none; background: var(--dot); }
+.log-row span:first-child { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.log-row span:last-child { color: #9a9ba4; }
+
+.desk-hint { margin: 0.9rem 0 0; font-size: 0.95rem; color: #3b4266; }
+
+/* agent picker: four pills that sit on the wallpaper under the island */
+.picker {
+  margin: auto 0 0; padding: 2rem 1rem 0; border: 0;
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0.5rem;
+}
+.picker legend { float: left; margin-right: 0.4rem; font-weight: 700; color: var(--ink); }
+.picker label { position: relative; cursor: pointer; }
+.picker input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.picker span {
+  display: inline-block; padding: 0.38rem 0.9rem;
+  border: 2px solid var(--ink); border-radius: 999px;
+  background: var(--paper); color: var(--ink); font-size: 0.95rem;
+}
+.picker label:hover span { background: #fff; }
+.picker input:checked + span { background: var(--island); border-color: var(--island); color: #fff; }
+.picker input:focus-visible + span { outline: 3px solid var(--link); outline-offset: 2px; }
+
+/* ---- sprites -------------------------------------------------------------- */
+.sprite {
+  --scale: 1;
+  display: inline-block;
+  width: calc(var(--frame-w) * var(--scale));
+  height: calc(var(--frame-h) * var(--scale));
+  background-repeat: no-repeat;
+  background-size: calc(var(--frame-w) * var(--frames) * var(--scale)) calc(var(--frame-h) * var(--scale));
+  image-rendering: pixelated;
+}
+.sprite[data-sheet="idle"] { background-image: url(assets/claude/pet-idle.png); }
+.sprite[data-sheet="thinking"] { background-image: url(assets/claude/pet-thinking.png); }
+.sprite[data-sheet="bash"] { background-image: url(assets/claude/pet-bash.png); }
+.sprite[data-sheet="edit"] { background-image: url(assets/claude/pet-edit.png); }
+.sprite[data-sheet="waiting"] { background-image: url(assets/claude/pet-waiting.png); }
+.sprite[data-sheet="happy"] { background-image: url(assets/claude/pet-happy.png); }
+.sprite[data-sheet="error"] { background-image: url(assets/claude/pet-error.png); }
+.sprite[data-sheet="sleeping"] { background-image: url(assets/claude/pet-sleeping.png); }
+.sprite[data-sheet="walk"] { background-image: url(assets/claude/pet-walk.png); }
+
+.look { display: flex; align-items: center; gap: 0.25rem; }
+.mini {
+  flex: none; margin: -14px 0 -14px -14px;
+  width: 92px; height: 46px;
+  background: no-repeat 0 0 / calc(92px * var(--frames)) 46px;
+  image-rendering: pixelated;
+}
+.mini[data-agent="claude"]      { background-image: url(assets/claude/pet-idle.png); }
+.mini[data-agent="codex"]       { background-image: url(assets/codex/pet-idle.png); }
+.mini[data-agent="antigravity"] { background-image: url(assets/antigravity/pet-idle.png); }
+.mini[data-agent="hermes"]      { background-image: url(assets/hermes/pet-idle.png); }
+
+/* ---- page column ---------------------------------------------------------- */
+main { max-width: 46rem; margin: 0 auto; padding: 0 1.25rem; }
+main > section { padding: 3.25rem 0 0.5rem; }
+main > section + section { border-top: 1px solid var(--rule); margin-top: 2.5rem; }
+.intro { padding-top: 3rem; }
+.lead { font-size: 1.3rem; line-height: 1.5; margin: 1.1rem 0 1.5rem; max-width: 36em; }
+.cmd { display: inline-block; max-width: 100%; }
+.small { font-size: 0.95rem; color: var(--slate); }
+
+.states { list-style: none; margin: 1.25rem 0 0; padding: 0; }
+.states li {
+  display: grid; grid-template-columns: 184px 1fr; gap: 0.75rem 1.25rem; align-items: center;
+  padding: 0.6rem 0.5rem 0.6rem 0;
+  border-radius: 8px;
+}
+.states li:hover, .states li:focus-visible { background: #e2e6f4; }
+.states p { margin: 0; }
+
+.shot { margin: 1.25rem 0 1.5rem; }
+.shot img { display: block; max-width: 100%; height: auto; image-rendering: pixelated; }
+
+.plain { padding-left: 1.2rem; margin: 0 0 1rem; }
+.plain li { margin-bottom: 0.5rem; padding-left: 0.2rem; }
+
+.roam { display: grid; grid-template-columns: 260px 1fr; gap: 1.75rem; align-items: start; margin-top: 1.25rem; }
+.window { position: relative; padding-top: 74px; }
+.window-bar {
+  display: flex; gap: 6px; align-items: center;
+  height: 26px; padding: 0 10px;
+  background: #2b2f45; border-radius: 8px 8px 0 0;
+}
+.window-bar i { width: 9px; height: 9px; border-radius: 50%; background: #7d84a6; }
+.window-body { display: block; height: 130px; background: #fff; border: 1px solid #c4c9de; border-top: 0; }
+.walker { position: absolute; top: -10px; left: 26px; }
+
+.table-wrap { overflow-x: auto; margin: 1rem 0 1.25rem; }
+table { border-collapse: collapse; width: 100%; font-size: 1rem; }
+th, td { text-align: left; padding: 0.7rem 0.75rem 0.7rem 0; border-bottom: 1px solid var(--rule); vertical-align: middle; }
+thead th { font-weight: 700; color: var(--slate); font-size: 0.9rem; }
+tbody th { font-weight: 700; white-space: nowrap; }
+td code { white-space: nowrap; }
+
+.steps { padding-left: 1.4rem; margin: 1.25rem 0 1rem; }
+.steps li { padding-left: 0.3rem; margin-bottom: 1.25rem; }
+.steps li::marker { font-family: var(--pixel); font-weight: 700; }
+.steps p { margin-bottom: 0.6rem; }
+
+footer {
+  max-width: 46rem; margin: 4rem auto 0; padding: 1.5rem 1.25rem 3rem;
+  border-top: 1px solid var(--rule); font-size: 0.92rem; color: var(--slate);
+}
+
+@media (max-width: 640px) {
+  body { font-size: 1.05rem; }
+  .desk { min-height: 400px; }
+  .island { --w: 340px; --h: 56px; }
+  .island-row { height: 56px; }
+  .island .island-pet { --scale: 0.6; }
+  .island.open { --w: 100%; --h: 250px; }
+  .states li { grid-template-columns: 92px 1fr; }
+  .states .sprite { --scale: 0.5; }
+  .roam { grid-template-columns: 1fr; }
+  .window { max-width: 260px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .island, .island-more { transition: none; }
+}

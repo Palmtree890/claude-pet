@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Claude Pet for Linux</title>
+  <meta name="description" content="A tiny pixel pet that lives in a dynamic island at the top of your Linux desktop and reacts to Claude Code, Codex, Antigravity and Hermes.">
+  <link rel="icon" type="image/png" href="assets/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Pixelify+Sans:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="desk" aria-label="Live demo">
+    <button class="island" type="button" aria-expanded="false" aria-controls="island-more"
+            aria-label="Claude Pet island demo. Click to keep it open.">
+      <span class="island-row">
+        <span class="sprite island-pet" data-sheet="idle" aria-hidden="true"></span>
+        <span class="island-text">
+          <span class="island-label">Resting</span>
+          <span class="island-detail">My App</span>
+        </span>
+        <span class="island-timer"></span>
+      </span>
+      <span class="island-more" id="island-more">
+        <span class="island-title">My App · Claude Code</span>
+        <span class="island-count"></span>
+        <span class="island-log" role="list"></span>
+      </span>
+    </button>
+    <fieldset class="picker">
+      <legend>Show the pet as</legend>
+      <label><input type="radio" name="agent" value="claude" checked><span>Claude Code</span></label>
+      <label><input type="radio" name="agent" value="codex"><span>Codex</span></label>
+      <label><input type="radio" name="agent" value="antigravity"><span>Antigravity</span></label>
+      <label><input type="radio" name="agent" value="hermes"><span>Hermes</span></label>
+    </fieldset>
+    <p class="desk-hint">Hover the island to open it. Click to keep it open.</p>
+  </header>
+
+  <main id="main">
+    <section class="intro">
+      <h1>A tiny pet that watches your coding agents work</h1>
+      <p class="lead">Claude Pet lives in a black island at the top of your Linux desktop. It thinks when you send a prompt, types on a little laptop while tools run, waves when it needs you, and celebrates when the job is done.</p>
+      <pre class="cmd"><code>curl -fsSL https://pet.palmtree.technology/install.sh | bash</code></pre>
+      <p class="small">Works with Claude Code, Codex, Google Antigravity and Hermes Agent. X11 only. <a href="#install">Install steps</a></p>
+    </section>
+
+    <section id="states" aria-labelledby="states-h">
+      <h2 id="states-h">What the pet does</h2>
+      <p>Each mood comes from a hook your agent fires. Hover a row to see it move.</p>
+      <ul class="states">
+        <li tabindex="0"><span class="sprite" data-sheet="thinking" aria-hidden="true"></span>
+          <div><h3>Thinking</h3><p>You sent a prompt. A thought bubble fills with dots while the model works out what to do.</p></div></li>
+        <li tabindex="0"><span class="sprite" data-sheet="bash" aria-hidden="true"></span>
+          <div><h3>Typing</h3><p>A tool is running. Code fills the laptop screen and symbols fly off the keys. The tag on the laptop shows the kind of tool: command, edit, read, web or agent.</p></div></li>
+        <li tabindex="0"><span class="sprite" data-sheet="waiting" aria-hidden="true"></span>
+          <div><h3>Needs you</h3><p>The agent is waiting for an approval or an answer. The pet waves, and the island opens on its own so you see the request.</p></div></li>
+        <li tabindex="0"><span class="sprite" data-sheet="happy" aria-hidden="true"></span>
+          <div><h3>Done</h3><p>The turn finished. The pet hops with sparkles, and the island tells you how long it took and how many tools ran.</p></div></li>
+        <li tabindex="0"><span class="sprite" data-sheet="error" aria-hidden="true"></span>
+          <div><h3>Error</h3><p>A tool failed. The pet shakes under a red warning for a moment, then gets back to thinking.</p></div></li>
+        <li tabindex="0"><span class="sprite" data-sheet="sleeping" aria-hidden="true"></span>
+          <div><h3>Asleep</h3><p>Nothing has happened for a minute. Click the pet to wake it up, or just start another prompt.</p></div></li>
+      </ul>
+    </section>
+
+    <section id="island" aria-labelledby="island-h">
+      <h2 id="island-h">The island</h2>
+      <figure class="shot">
+        <img class="island-shot" src="assets/claude/island.png" width="486" height="220"
+             alt="The expanded island: the pet typing on its laptop next to the project name, 'Running a command, npm test', and a list of the last tools it used.">
+      </figure>
+      <ul class="plain">
+        <li>Compact, it shows the pet, what the agent is doing right now and a timer for the current prompt.</li>
+        <li>Hover to expand it. You get the project, the current step, the number of tool calls and the last five things that happened. Click to keep it open.</li>
+        <li>Drag it anywhere. Near the top edge it snaps flush and turns into a notch. Anywhere else it floats as a pill.</li>
+        <li>Right-click for every animation, roaming, and Quit.</li>
+      </ul>
+    </section>
+
+    <section id="roam" aria-labelledby="roam-h">
+      <h2 id="roam-h">Let it roam your desktop</h2>
+      <div class="roam">
+        <div class="window" aria-hidden="true">
+          <span class="sprite walker" data-sheet="walk"></span>
+          <span class="window-bar"><i></i><i></i><i></i></span>
+          <span class="window-body"></span>
+        </div>
+        <div>
+          <p>Drag the pet out of the island and let go. It falls until it lands on the top edge of a window, or on the bottom of your screen.</p>
+          <p>When it has nothing to do, it strolls back and forth along that edge, turning around before it falls off. Move the window and the pet rides along. Close or minimize it and the pet drops to whatever is below.</p>
+          <p>Drop it back on the island to bring it home.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="agents" aria-labelledby="agents-h">
+      <h2 id="agents-h">Four agents, four looks</h2>
+      <p>The pet dresses as whichever agent is working, with a little poof when it switches. Pick an agent at the top of the page to see every picture here in its look.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Agent</th><th scope="col">The pet looks like</th><th scope="col">Hooks are added to</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Claude Code</th><td><span class="look"><span class="mini" data-agent="claude" aria-hidden="true"></span>The orange original</span></td><td><code>~/.claude/settings.json</code></td></tr>
+            <tr><th scope="row">Codex</th><td><span class="look"><span class="mini" data-agent="codex" aria-hidden="true"></span>The Codex logo, with a blinking cursor</span></td><td><code>~/.codex/hooks.json</code></td></tr>
+            <tr><th scope="row">Antigravity</th><td><span class="look"><span class="mini" data-agent="antigravity" aria-hidden="true"></span>The Antigravity arch, floating, with floating hands</span></td><td><code>~/.gemini/config/hooks.json</code></td></tr>
+            <tr><th scope="row">Hermes</th><td><span class="look"><span class="mini" data-agent="hermes" aria-hidden="true"></span>The Hermes Agent icon</span></td><td><code>~/.hermes/config.yaml</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>When more than one agent is busy, Claude Code comes first. The others take over once Claude finishes.</p>
+    </section>
+
+    <section id="install" aria-labelledby="install-h">
+      <h2 id="install-h">Install</h2>
+      <ol class="steps">
+        <li>
+          <p>Make sure you have the GTK bindings. Most desktops already do. The installer tells you if anything is missing.</p>
+          <pre><code>sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-wnck-3.0 curl</code></pre>
+        </li>
+        <li>
+          <p>Run the installer. It downloads the pet to <code>~/.local/share/claude-pet</code>, adds hooks for every agent it finds, adds an app-menu entry and autostart, and starts the pet. Each config file is backed up first, and it never uses sudo.</p>
+          <pre><code>curl -fsSL https://pet.palmtree.technology/install.sh | bash</code></pre>
+        </li>
+        <li>
+          <p>Approve the hooks in the agents that ask. In Codex, run <code>/hooks</code> once and trust them. Hermes asks the first time you run <code>hermes chat</code>.</p>
+        </li>
+      </ol>
+      <p class="small">You need an X11 session with a compositor, such as Cinnamon, GNOME on Xorg, KDE or XFCE. To skip autostart, end the command with <code>bash -s -- --no-autostart</code>. Run the same command again at any time to update.</p>
+    </section>
+
+    <section id="scripting" aria-labelledby="scripting-h">
+      <h2 id="scripting-h">Drive it from your own scripts</h2>
+      <p>The pet listens on <code>127.0.0.1:47319</code>. Send it a state, or any hook payload.</p>
+      <pre><code>curl -d '{"pet_state":"working","tool":"web"}' localhost:47319/event
+curl localhost:47319/state</code></pre>
+      <p>States are <code>idle</code>, <code>thinking</code>, <code>working</code>, <code>waiting</code>, <code>happy</code>, <code>error</code> and <code>sleeping</code>. Set <code>CLAUDE_PET_PORT</code> to use a different port.</p>
+    </section>
+
+    <section id="uninstall" aria-labelledby="uninstall-h">
+      <h2 id="uninstall-h">Uninstall</h2>
+      <pre><code>curl -fsSL https://pet.palmtree.technology/install.sh | bash -s -- --uninstall</code></pre>
+      <p>This stops the pet and removes its hooks from every agent, its menu entry, autostart and the app folder. Your other hooks are left alone.</p>
+    </section>
+  </main>
+
+  <footer>
+    <p>Claude Pet is an unofficial fan project. It isn't made by or affiliated with Anthropic, OpenAI, Google or Nous Research. The Codex, Antigravity and Hermes logos belong to their owners and are used only to show which agent the pet is watching. Inspired by <a href="https://github.com/thomaslorenzini/claude-pet">claude-pet for macOS</a>.</p>
+  </footer>
+
+  <script src="site.js"></script>
+</body>
+</html>
