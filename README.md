@@ -59,7 +59,7 @@ curl -fsSL https://pet.palmtree.technology/install.sh | bash            # instal
 curl -fsSL https://pet.palmtree.technology/install.sh | bash -s -- --uninstall
 ```
 
-The web installer downloads the app to `~/.local/share/claude-pet`, then runs the steps below for you. To install from a checkout instead:
+The web installer downloads the app to `~/.local/share/claude-pet`, then runs the steps below for you. If Python's GTK bindings or Wnck are missing, it shows the exact command for apt, dnf, pacman or zypper and asks before running it with sudo. That's the only thing it uses sudo for. Add `bash -s -- --yes` to skip the question, or `--no-deps` to never install packages. With no terminal to ask on, it never runs sudo; it prints the command and stops. To install from a checkout instead:
 
 ```bash
 ./install.sh                 # hooks + app-menu entry + autostart
