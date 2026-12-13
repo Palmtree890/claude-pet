@@ -49,7 +49,8 @@ The pet lives in a black notch at the top of the screen.
 - A pet sitting on a window follows the window when you move it. If you close, minimize or maximize that window, or switch workspace, the pet falls again.
 - Drop the pet back on the island to dock it again.
 - Click the pet to pet it (hearts).
-- Right-click for every animation, roam/dock, keep open, "Move island back to top center", and Quit.
+- Click the arrow at the bottom of the open island to hide it in a small tab at the top of the screen. A coloured line on the tab shows what the agent is doing, and pulses yellow when it needs you; the island doesn't pop open on its own while hidden. Click the tab to bring it back. A roaming pet stays out while the island is hidden, and docking it brings the island back. The hidden state is remembered.
+- Right-click for every animation, roam/dock, keep open, hide/show island, "Move island back to top center", and Quit.
 - Positions are saved in `~/.config/claude-pet/config.json`. Clicks outside the island and pet go to whatever is underneath.
 
 ## Install

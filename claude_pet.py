@@ -57,6 +57,7 @@ STALE_AFTER = 180.0
 CW, CH = 330, 46       # compact
 EW, EH = 460, 212      # expanded
 FLARE = 9              # concave "ears" when docked as a notch
+TW, TH = 60, 16        # hidden: a small tab with an arrow to bring the island back
 IW, IH = EW + 2 * FLARE + 8, EH + 8   # island window
 
 # palette
@@ -1049,6 +1050,9 @@ class App:
         self.pinned = False
         self.drag = None
         self.last_shape = None
+        self.hidden = bool(self.cfg.get("island_hidden", False))
+        self.hh = 1.0 if self.hidden else 0.0   # hide amount 0..1 (island -> tab)
+        self.mx = self.my = -1.0                # pointer inside the island window
         pos = self.cfg.get("island")
         self.island.move(*(pos if pos else self.island_default()))
 
@@ -1093,7 +1097,32 @@ class App:
         e = self.e
         w = CW + (EW - CW) * e
         h = CH + (EH - CH) * e
+        k = self.hh
+        if k:   # shrinking into (or growing out of) the hidden tab
+            w += (TW - w) * k
+            h += (TH - h) * k
         return (IW - w) / 2, 0.0, w, h
+
+    def chevron_rect(self):
+        """The hide arrow at the bottom middle of the expanded island."""
+        x, y, w, h = self.island_rect()
+        return x + w / 2 - 18, y + h - 20, 36, 20
+
+    def chevron_hit(self, ex, ey):
+        if self.hidden or self.e < 0.8:
+            return False
+        cx, cy, cw, ch = self.chevron_rect()
+        return cx <= ex <= cx + cw and cy <= ey <= cy + ch
+
+    def set_hidden(self, hidden):
+        """Tuck the island away into a small tab at the top of the screen, or bring it back."""
+        self.hidden = hidden
+        self.pinned = False
+        self.drag = None
+        if hidden:
+            self.pet.peek_until = 0
+        self.cfg["island_hidden"] = hidden
+        save_config(self.cfg)
 
     def pet_place(self):
         """(x, y, scale) for the docked pet inside the island window."""
@@ -1118,6 +1147,12 @@ class App:
             or (self.drag is not None and self.drag.get("expanded"))
         if self.hover and not want and now - self.left_at < 0.35:
             want = True
+        if self.hidden:
+            want = False
+        ht = 1.0 if self.hidden else 0.0
+        self.hh += (ht - self.hh) * 0.25
+        if abs(ht - self.hh) < 0.004:
+            self.hh = ht
         target = 1.0 if want else 0.0
         if self.drag and self.drag.get("mode") == "pet-out":
             target = self.raw
@@ -1145,7 +1180,7 @@ class App:
     def island_path(self, cr, x, y, w, h, notch):
         r = min(h / 2, 14 + 10 * self.e)
         if notch:
-            f = FLARE
+            f = min(FLARE, max(0.0, h - r))
             cr.move_to(x - f, y)
             cr.line_to(x + w + f, y)
             cr.curve_to(x + w, y, x + w, y, x + w, y + f)
@@ -1183,6 +1218,14 @@ class App:
         cr.save()
         self.island_path(cr, x, y, w, h, notch)
         cr.clip()
+
+        if self.hh > 0.5:
+            self.draw_tab(cr, x, y, w, h, (self.hh - 0.5) * 2)
+        fade = 1 - min(1.0, self.hh * 2.5)
+        if fade <= 0:
+            cr.restore()
+            return
+        cr.push_group()
 
         # pet (or its empty bed when it's out roaming)
         if self.docked:
@@ -1255,7 +1298,42 @@ class App:
                 rw = text(cr, rel_time(t), right, ly, 10.5, GREY, a, align="right")
                 text(cr, msg, x + 36, ly, 11.5, WHITE, a * 0.85, maxw=right - rw - 12 - (x + 36))
                 ly += 18
+
+            # hide arrow
+            ca = a * (0.95 if self.chevron_hit(self.mx, self.my) else 0.4)
+            cx, cy, cw, ch = self.chevron_rect()
+            mx, my = cx + cw / 2, cy + ch / 2 + 1
+            cr.set_source_rgba(*WHITE, ca)
+            cr.set_line_width(2)
+            cr.set_line_cap(cairo.LINE_CAP_ROUND)
+            cr.set_line_join(cairo.LINE_JOIN_ROUND)
+            cr.move_to(mx - 6, my + 2.5)
+            cr.line_to(mx, my - 2.5)
+            cr.line_to(mx + 6, my + 2.5)
+            cr.stroke()
+        cr.pop_group_to_source()
+        cr.paint_with_alpha(fade)
         cr.restore()
+
+    def draw_tab(self, cr, x, y, w, h, a):
+        """The hidden island: a down arrow, plus a status line while an agent is busy."""
+        pet = self.pet
+        mx, my = x + w / 2, y + 6
+        cr.set_source_rgba(*WHITE, a * (0.95 if self.hover else 0.6))
+        cr.set_line_width(1.6)
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        cr.move_to(mx - 4.5, my - 1.5)
+        cr.line_to(mx, my + 2)
+        cr.line_to(mx + 4.5, my - 1.5)
+        cr.stroke()
+        if pet.state in ("thinking", "working", "waiting", "happy", "error"):
+            la = a
+            if pet.state == "waiting":   # nag until someone looks
+                la *= 0.45 + 0.55 * (0.5 + 0.5 * math.sin(time.monotonic() * 5))
+            cr.set_source_rgba(*pet.color(), la)
+            cr.rectangle(mx - 12, y + h - 4.5, 24, 2)
+            cr.fill()
 
     def draw_float(self, _w, cr):
         clear(cr)
@@ -1272,6 +1350,7 @@ class App:
             return
         self.hover = False
         self.left_at = time.monotonic()
+        self.mx = self.my = -1.0
 
     def island_press(self, _w, ev):
         if ev.button == 3:
@@ -1279,6 +1358,12 @@ class App:
             return True
         if ev.button != 1:
             return False
+        if self.hidden:
+            self.drag = {"mode": "tab", "moved": False}
+            return True
+        if self.chevron_hit(ev.x, ev.y):
+            self.drag = {"mode": "chevron", "moved": False}
+            return True
         wx, wy = self.island.get_position()
         self.drag = {"sx": ev.x_root, "sy": ev.y_root, "wx": wx, "wy": wy, "moved": False,
                      "mode": "pet" if self.pet_hit(ev.x, ev.y) else "island",
@@ -1286,8 +1371,9 @@ class App:
         return True
 
     def island_motion(self, _w, ev):
+        self.mx, self.my = ev.x, ev.y
         d = self.drag
-        if d is None:
+        if d is None or d["mode"] in ("tab", "chevron"):
             return False
         ddx, ddy = ev.x_root - d["sx"], ev.y_root - d["sy"]
         if not d["moved"] and abs(ddx) + abs(ddy) <= 5:
@@ -1316,7 +1402,12 @@ class App:
         d, self.drag = self.drag, None
         if d is None or ev.button != 1:
             return True
-        if not d["moved"]:
+        if d["mode"] == "tab":
+            self.set_hidden(False)
+        elif d["mode"] == "chevron":
+            if self.chevron_hit(ev.x, ev.y):
+                self.set_hidden(True)
+        elif not d["moved"]:
             if d["mode"] == "pet":
                 self.pet.poke()
             else:
@@ -1377,6 +1468,8 @@ class App:
         return ix + x - m <= rx <= ix + x + w + m and iy + y - m <= ry <= iy + y + h + m
 
     def dock(self):
+        if self.hidden:
+            self.set_hidden(False)   # coming home brings the island back
         self.docked = True
         self.phys = None
         self.pet.airborne = False
@@ -1426,8 +1519,12 @@ class App:
             item("Let the pet roam", self.undock)
         else:
             item("Put the pet back in the island", self.dock)
-        item("Keep island open" if not self.pinned else "Collapse island",
-             lambda: setattr(self, "pinned", not self.pinned))
+        if self.hidden:
+            item("Show island", lambda: self.set_hidden(False))
+        else:
+            item("Keep island open" if not self.pinned else "Collapse island",
+                 lambda: setattr(self, "pinned", not self.pinned))
+            item("Hide island", lambda: self.set_hidden(True))
         item("Move island back to top center", self.reset_island)
         menu.append(Gtk.SeparatorMenuItem())
         item("Quit Claude Pet", Gtk.main_quit)
