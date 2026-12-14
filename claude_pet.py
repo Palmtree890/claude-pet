@@ -48,6 +48,8 @@ FLOAT_S = 4            # scale of the free-roaming pet
 FEET = 21 * FLOAT_S    # pet window y -> where its feet touch
 MID = 16 * FLOAT_S     # pet window x -> middle of its body
 GRAVITY, MAX_FALL = 1.5, 38   # px per tick
+CHUTE_AFTER = 6        # ticks of free fall before the parachute opens
+CHUTE_FALL = 3.0       # px per tick under an open parachute
 TICK_MS = 25           # render tick; pet logic runs every other tick (50 ms)
 
 SLEEP_AFTER = 60.0
@@ -341,6 +343,9 @@ class Pet:
         self.arm_down = False
         self.airborne = False        # dangling from the cursor or falling
         self.walk_dir = 0            # -1 / +1 while strolling along a window top
+        self.chute = 0.0             # parachute: 0 packed .. 1 fully open
+        self.chute_fold = 0.0        # 1 -> 0 while it collapses after landing
+        self.chute_t = 0             # ticks since it opened (for the sway)
         self.steps = 0
 
         # what Claude is up to (for the island)
@@ -558,8 +563,14 @@ class Pet:
             self.hearts.append({"x": 15 + random.uniform(-2, 3), "y": 8, "life": 24, "max": 24,
                                 "vx": random.uniform(-0.05, 0.08)})
 
+    def stow_chute(self):
+        self.chute = self.chute_fold = 0.0
+        self.chute_t = 0
+
     def thud(self):
         self.airborne = False
+        if self.chute > 0:
+            self.chute_fold = 1.0     # the canopy flops down behind the pet
         for i in range(6):
             side = -1 if i % 2 else 1
             self.particles.append({"kind": "spark", "x": 16 + side * random.uniform(4, 7), "y": 20,
@@ -710,6 +721,8 @@ def draw_pet(pet, cr, scale, shadow=True):
     if shadow:
         sw = 12 - abs(jy) * 1.5
         px(cr, 16 - sw / 2 + dx, 21, sw, 1, SHADOW)
+    if pet.chute > 0:
+        draw_chute(pet, cr, dx, by)
     if st == "working":
         draw_laptop(pet, cr)
     logo = pet.agent in LOGO_SOURCES and logo_surface(pet.agent, max(1, round(12 * S))) is not None
@@ -764,6 +777,57 @@ def draw_pet(pet, cr, scale, shadow=True):
     for h in pet.hearts:
         a = min(1.0, h["life"] / (h["max"] * 0.5))
         bitmap(cr, "heart", h["x"], h["y"], 0.5, BLUSH, a)
+
+
+def draw_chute(pet, cr, dx, by):
+    """A striped parachute over the pet: it pops open in mid-air, sways while the pet
+    drifts down, and flops over to one side once it lands."""
+    o = min(1.0, pet.chute)
+    ease = 1 - (1 - o) ** 3
+    k = pet.chute_fold if pet.chute_fold > 0 else 1.0    # 1 open .. 0 gone
+    hands = ((8.5 + dx, 11 + by), (23.5 + dx, 11 + by))
+    sway = math.sin(pet.chute_t * 0.11) * 1.0 * ease if pet.chute_fold == 0 else 0
+    hw = 1.5 + 8.5 * ease                    # canopy half width
+    h = (1 + 3 * ease) * k                   # canopy height
+    bottom = 9 - 4.5 * ease                  # canopy rim: from a bundle at the hands up to y=4.5
+    cx = 16 + dx + sway
+    alpha = 1.0
+    if pet.chute_fold > 0:                   # collapsing: sinks and slides off to the side
+        bottom += (1 - k) * 14
+        cx += (1 - k) * 7
+        hw *= 1 + 0.25 * (1 - k)
+        alpha = min(1.0, k * 2)
+    if h < 0.25 or alpha <= 0:
+        return
+    top = bottom - h
+    line = (0.35, 0.33, 0.32, 0.9 * alpha)
+    rim_l, rim_r = cx - hw + 0.25, cx + hw - 0.25
+    cr.set_source_rgba(*line)
+    cr.set_line_width(max(1, round(0.25 * S)))
+    for (hx, hy), (ax, ay) in zip(hands, ((rim_l, bottom), (rim_r, bottom))):
+        cr.move_to(round(hx * S), round(hy * S))
+        cr.line_to(round(ax * S), round(ay * S))
+    for hx, hy in hands:   # two inner lines to the middle of the rim
+        cr.move_to(round(hx * S), round(hy * S))
+        cr.line_to(round((cx + (hx - 16 - dx) * 0.25) * S), round(bottom * S))
+    cr.stroke()
+
+    stripe = BODY + (alpha,)
+    light = WHITE + (alpha,)
+    dark = BODY_DK + (alpha,)
+    panels = 5
+    rows = max(1, int(round(h / 0.5)))
+    for r in range(rows):
+        yy = top + r * 0.5
+        f = (r + 1) / rows                               # dome profile
+        rw = hw * math.sqrt(max(0.0, 1 - (1 - f) ** 2)) if rows > 1 else hw
+        x = cx - rw
+        while x < cx + rw - 0.01:
+            w = min(0.5, cx + rw - x)
+            panel = int((x + w / 2 - (cx - hw)) / (2 * hw / panels))
+            px(cr, x, yy, w, 0.5, stripe if panel % 2 == 0 else light)
+            x += 0.5
+    px(cr, cx - hw, bottom - 0.5, 2 * hw, 0.5, dark)   # shaded rim
 
 
 def draw_logo_body(pet, cr, dx, by):
@@ -875,7 +939,12 @@ def draw_arms(pet, cr, dx, by):
     st, f = pet.state, pet.frame
     y = 14 + by
     L, R = 8 + dx, 22 + dx
-    if pet.airborne:   # flailing
+    if pet.airborne and pet.chute >= 0.5:   # hanging on to the parachute lines
+        px(cr, L + 1, y - 1, 1, 1, BODY)
+        px(cr, L, y - 3, 1, 2.5, BODY)
+        px(cr, R, y - 1, 1, 1, BODY)
+        px(cr, R + 1, y - 3, 1, 2.5, BODY)
+    elif pet.airborne:   # flailing
         flap = 0.5 if (f // 2) % 2 else 0
         px(cr, L + 1, y - 1, 1, 1, BODY)
         px(cr, L - flap, y - 3, 1, 2.5, BODY)
@@ -1444,6 +1513,7 @@ class App:
             self.phys = None
             self.pet.airborne = True
             self.pet.walk_dir = 0
+            self.pet.stow_chute()
             self.petwin.move(int(d["wx"] + ddx), int(d["wy"] + ddy))
             self.hover = self.over_island(ev.x_root, ev.y_root)   # island lights up as a drop target
         return True
@@ -1474,6 +1544,7 @@ class App:
         self.phys = None
         self.pet.airborne = False
         self.pet.walk_dir = 0
+        self.pet.stow_chute()
         self.petwin.hide()
         self.pet.start_hop(8)
         self.pet.spawn_hearts(1)
@@ -1580,8 +1651,9 @@ class App:
     def drop(self):
         self.pet.walk_dir = 0
         x, y = self.petwin.get_position()
-        self.phys = {"mode": "fall", "x": float(x), "y": float(y), "vy": 0.0}
+        self.phys = {"mode": "fall", "x": float(x), "y": float(y), "vy": 0.0, "t": 0}
         self.pet.airborne = True
+        self.pet.stow_chute()
 
     def surfaces(self):
         """Visible app windows on this workspace, bottom to top, in logical px."""
@@ -1603,6 +1675,11 @@ class App:
         return out
 
     def physics(self):
+        pet = self.pet
+        if pet.chute_fold > 0:                 # the parachute collapsing after a landing
+            pet.chute_fold -= 0.06
+            if pet.chute_fold <= 0:
+                pet.stow_chute()
         p = self.phys
         if p is None or self.docked or (self.drag and self.drag.get("mode") in ("float", "pet-out")):
             return
@@ -1625,7 +1702,15 @@ class App:
             p["x"] = min(max(p["x"], g.x - 7 * FLOAT_S), g.x + g.width - 25 * FLOAT_S)
             p["y"] = floor - FEET
         else:
+            p["t"] = p.get("t", 0) + 1
+            if p["t"] > CHUTE_AFTER:           # long enough a drop: pop the parachute
+                pet.chute = min(1.0, pet.chute + 0.12)
+                pet.chute_t += 1
             p["vy"] = min(p["vy"] + GRAVITY, MAX_FALL)
+            if pet.chute > 0:                  # the canopy brakes the fall to a gentle drift
+                limit = MAX_FALL + (CHUTE_FALL - MAX_FALL) * pet.chute
+                if p["vy"] > limit:
+                    p["vy"] += (limit - p["vy"]) * 0.3
             feet0, feet1 = p["y"] + FEET, p["y"] + FEET + p["vy"]
             land = None
             for i, (xid, x, y, w, h) in enumerate(wins):
