@@ -48,6 +48,8 @@ FLOAT_S = 4            # scale of the free-roaming pet
 FEET = 21 * FLOAT_S    # pet window y -> where its feet touch
 MID = 16 * FLOAT_S     # pet window x -> middle of its body
 GRAVITY, MAX_FALL = 1.5, 38   # px per tick
+THROW_MAX = 60         # px per tick, the fastest the pet can be thrown
+AIR_DRAG = 0.985       # horizontal speed kept per tick in the air
 CHUTE_AFTER = 6        # ticks of free fall before the parachute opens
 CHUTE_FALL = 3.0       # px per tick under an open parachute
 TICK_MS = 25           # render tick; pet logic runs every other tick (50 ms)
@@ -346,6 +348,7 @@ class Pet:
         self.chute = 0.0             # parachute: 0 packed .. 1 fully open
         self.chute_fold = 0.0        # 1 -> 0 while it collapses after landing
         self.chute_t = 0             # ticks since it opened (for the sway)
+        self.fly = (0, 1)            # where the eyes look while it flies through the air
         self.steps = 0
 
         # what Claude is up to (for the island)
@@ -566,6 +569,16 @@ class Pet:
     def stow_chute(self):
         self.chute = self.chute_fold = 0.0
         self.chute_t = 0
+        self.fly = (0, 1)
+
+    def bump(self, sx, sy):
+        """A little puff where the flying pet hits the edge of the screen."""
+        x, y = 16 + sx * 9, 14 + sy * 6
+        for i in range(4):
+            self.particles.append({"kind": "spark", "x": x + random.uniform(-1, 1), "y": y + random.uniform(-1, 1),
+                                   "vx": -sx * random.uniform(0.1, 0.3) + random.uniform(-0.1, 0.1),
+                                   "vy": -sy * random.uniform(0.1, 0.3) + random.uniform(-0.1, 0.1),
+                                   "life": 8, "max": 8, "color": (0.85, 0.85, 0.85)})
 
     def thud(self):
         self.airborne = False
@@ -899,7 +912,7 @@ def draw_face(pet, cr, dx, by):
     ex1, ex2, ey = 13 + dx, 18 + dx, 12 + by
     lx, ly = pet.look
     if pet.airborne:
-        lx, ly = 0, 1
+        lx, ly = pet.fly
     elif pet.walk_dir:
         lx, ly = pet.walk_dir, 0
     elif st == "working":
@@ -1488,6 +1501,7 @@ class App:
             self.pet.airborne = True
             self.petwin.show_all()
         if d["mode"] == "pet-out":
+            self.track(d, ev)
             self.petwin.move(int(ev.x_root - 16 * FLOAT_S), int(ev.y_root - 14 * FLOAT_S))
         else:
             nx, ny = int(d["wx"] + ddx), int(d["wy"] + ddy)
@@ -1518,7 +1532,7 @@ class App:
                 self.dock()
             else:
                 self.cfg["pet_floating"] = True
-                self.drop()
+                self.drop(*self.throw_velocity(d, ev))
         else:
             self.cfg["island"] = list(self.island.get_position())
             save_config(self.cfg)
@@ -1546,6 +1560,7 @@ class App:
             self.pet.airborne = True
             self.pet.walk_dir = 0
             self.pet.stow_chute()
+            self.track(d, ev)
             self.petwin.move(int(d["wx"] + ddx), int(d["wy"] + ddy))
             self.hover = self.over_island(ev.x_root, ev.y_root)   # island lights up as a drop target
         return True
@@ -1559,7 +1574,7 @@ class App:
         elif self.over_island(ev.x_root, ev.y_root):
             self.dock()
         else:
-            self.drop()
+            self.drop(*self.throw_velocity(d, ev))
         self.hover = False
         return True
 
@@ -1738,10 +1753,33 @@ class App:
         if pet.steps % 120 == 0:
             self.cfg["pet"] = [int(p["x"]), int(p["y"])]
 
-    def drop(self):
+    @staticmethod
+    def track(d, ev):
+        """Remember the last moments of a drag, to throw the pet when it is let go."""
+        trail = d.setdefault("trail", collections.deque(maxlen=12))
+        trail.append((ev.time, ev.x_root, ev.y_root))
+
+    @staticmethod
+    def throw_velocity(d, ev):
+        """Pointer speed over the last ~80 ms of the drag, in px per tick."""
+        trail = [s for s in d.get("trail", ()) if ev.time - s[0] <= 80]
+        if not trail:                      # held still before letting go: just drop
+            return 0.0, 0.0
+        t0, x0, y0 = trail[0]
+        dt = max(ev.time - t0, 16)
+        vx = (ev.x_root - x0) / dt * TICK_MS
+        vy = (ev.y_root - y0) / dt * TICK_MS
+        sp = math.hypot(vx, vy)
+        if sp < 4:                         # a gentle let-go isn't a throw
+            return 0.0, 0.0
+        if sp > THROW_MAX:
+            vx, vy = vx * THROW_MAX / sp, vy * THROW_MAX / sp
+        return vx, vy
+
+    def drop(self, vx=0.0, vy=0.0):
         self.pet.walk_dir = 0
         x, y = self.petwin.get_position()
-        self.phys = {"mode": "fall", "x": float(x), "y": float(y), "vy": 0.0, "t": 0}
+        self.phys = {"mode": "fall", "x": float(x), "y": float(y), "vx": vx, "vy": vy, "t": 0}
         self.pet.airborne = True
         self.pet.stow_chute()
 
@@ -1792,8 +1830,9 @@ class App:
             p["x"] = min(max(p["x"], g.x - 7 * FLOAT_S), g.x + g.width - 25 * FLOAT_S)
             p["y"] = floor - FEET
         else:
-            p["t"] = p.get("t", 0) + 1
-            if p["t"] > CHUTE_AFTER and self.cfg.get("parachute", True):           # long enough a drop: pop the parachute
+            if p["vy"] > 0:
+                p["t"] = p.get("t", 0) + 1     # counts only the way down, so a throw opens it after the top
+            if p["t"] > CHUTE_AFTER and self.cfg.get("parachute", True):   # long enough a drop: pop the parachute
                 pet.chute = min(1.0, pet.chute + 0.12)
                 pet.chute_t += 1
             p["vy"] = min(p["vy"] + GRAVITY, MAX_FALL)
@@ -1801,6 +1840,16 @@ class App:
                 limit = MAX_FALL + (CHUTE_FALL - MAX_FALL) * pet.chute
                 if p["vy"] > limit:
                     p["vy"] += (limit - p["vy"]) * 0.3
+            self.fly_sideways(p)
+            fx = p["x"] + MID
+            if p["vy"] < 0:                    # thrown upwards: bonk off the top of the screen
+                top = self.screen_top(fx)
+                if p["y"] + p["vy"] + 6 * FLOAT_S < top:
+                    p["y"] = top - 6 * FLOAT_S
+                    p["vy"] = -p["vy"] * 0.4
+                    pet.bump(0, -1)
+            vx = p.get("vx", 0.0)
+            pet.fly = (max(-1, min(1, round(vx / 8))), 1 if p["vy"] > 3 else (-1 if p["vy"] < -3 else 0))
             feet0, feet1 = p["y"] + FEET, p["y"] + FEET + p["vy"]
             land = None
             for i, (xid, x, y, w, h) in enumerate(wins):
@@ -1824,7 +1873,36 @@ class App:
         if pos != tuple(self.petwin.get_position()):
             self.petwin.move(*pos)
 
+    def fly_sideways(self, p):
+        """Carry a thrown pet sideways; it bounces off the outer edges of the screens."""
+        vx = p.get("vx", 0.0)
+        if abs(vx) < 0.05:
+            p["vx"] = 0.0
+            return
+        vx *= AIR_DRAG * (0.9 if self.pet.chute > 0.5 else 1.0)   # the canopy catches the air
+        nx = p["x"] + vx
+        edge = nx + (24 if vx > 0 else 8) * FLOAT_S            # leading side of the body
+        if not self.on_a_screen(edge, p["y"] + 14 * FLOAT_S):
+            vx = -vx * 0.55
+            self.pet.bump(1 if vx < 0 else -1, 0)
+            nx = p["x"]
+        p["x"], p["vx"] = nx, vx
+
+    @staticmethod
+    def on_a_screen(x, y):
+        display = Gdk.Display.get_default()
+        for i in range(display.get_n_monitors()):
+            r = display.get_monitor(i).get_geometry()
+            if r.x <= x < r.x + r.width and r.y <= y < r.y + r.height:
+                return True
+        return False
+
+    @staticmethod
+    def screen_top(x):
+        return workarea_for(x, 0).y
+
     def landed(self):
+        self.phys["vx"] = 0.0
         self.pet.thud()
         self.cfg["pet"] = [int(self.phys["x"]), int(self.phys["y"])]
         save_config(self.cfg)

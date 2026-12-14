@@ -44,14 +44,32 @@ The pet lives in a black notch at the top of the screen.
 
 **Mouse:**
 - Drag the island anywhere. Near the top edge it snaps flush and becomes a notch with curved ears, and near the centre it snaps to the middle. Anywhere else it's a floating pill.
-- Drag the pet out of the island to let it roam the desktop. Let go and it falls, flailing, until it lands on the top edge of a window, or on the bottom of the screen if there's no window under it.
+- Drag the pet out of the island to let it roam the desktop. Let go and it falls until it lands on the top edge of a window, or on the bottom of the screen if there's no window under it. On a longer drop it opens a little parachute and drifts down.
+- Throw it: let go while the mouse is still moving and the pet flies off in that direction, bouncing off the edges of your screens before it parachutes down.
 - When it's idle, the pet strolls back and forth along the window top, or along the bottom of the screen. It turns around at the edges instead of falling off, and stands still while it's working, waiting for you or asleep.
 - A pet sitting on a window follows the window when you move it. If you close, minimize or maximize that window, or switch workspace, the pet falls again.
 - Drop the pet back on the island to dock it again.
 - Click the pet to pet it (hearts).
 - Click the arrow at the bottom of the open island to hide it in a small tab at the top of the screen. A coloured line on the tab shows what the agent is doing, and pulses yellow when it needs you; the island doesn't pop open on its own while hidden. Click the tab to bring it back. A roaming pet stays out while the island is hidden, and docking it brings the island back. The hidden state is remembered.
-- Right-click for every animation, roam/dock, keep open, hide/show island, "Move island back to top center", and Quit.
+- Right-click for every animation, roam/dock, keep open, hide/show island, "Move island back to top center", **Settings**, Restart and Quit.
 - Positions are saved in `~/.config/claude-pet/config.json`. Clicks outside the island and pet go to whatever is underneath.
+
+## Settings
+
+**Right-click the pet or the island and choose Settings.** Changes take effect and are saved straight away.
+
+| Setting | What it does |
+|---------|--------------|
+| Start at login | Adds or removes `~/.config/autostart/claude-pet.desktop`, the same entry `install.sh` makes |
+| Open the island when an agent needs you | Turn off to stop the island popping open by itself; hovering still opens it |
+| Pet strolls around | Lets the roaming pet walk back and forth while idle |
+| Parachute when falling | Opens a parachute on longer drops |
+| Roaming pet size | Small, Normal, Large or Huge; the pet restarts to apply it |
+| Open settings folder | Opens `~/.config/claude-pet/` |
+
+**Restart Claude Pet** is in the same right-click menu, just above Quit.
+
+The settings are stored in `~/.config/claude-pet/config.json` as `peek`, `walk`, `parachute` (true or false) and `pet_size` (3 to 6). To edit the file by hand, quit the pet first, because it rewrites the file when it saves.
 
 ## Install
 
