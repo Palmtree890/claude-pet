@@ -34,6 +34,8 @@ SHEETS = {           # file name -> how to pose the pet
     "error": {"state": "error"},
     "sleeping": {"state": "sleeping", "warmup": 60},
     "walk": {"walk": True},
+    "parachute": {"chute": True},    # drifting down (the roam picture slides it onto the window)
+    "land": {"land": True},          # touching down: the canopy folds away
 }
 
 # the same little session, told in each agent's own tool names
@@ -52,7 +54,7 @@ SESSION = {
 }
 
 
-def sheet(agent, name, state="idle", tool=None, walk=False, warmup=40):
+def sheet(agent, name, state="idle", tool=None, walk=False, warmup=40, chute=False, land=False):
     random.seed(f"{agent}-{name}")
     pet = cp.Pet()
     pet.agent = agent
@@ -61,6 +63,11 @@ def sheet(agent, name, state="idle", tool=None, walk=False, warmup=40):
     pet.hop = 0
     for _ in range(warmup):
         pet.update()
+    if chute or land:
+        pet.airborne, pet.chute, pet.fly = True, 1.0, (0, 1)
+        pet.particles = []
+    if land:
+        pet.thud()
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, FW * FRAMES, FH)
     cr = cairo.Context(surf)
     for i in range(FRAMES):
@@ -69,6 +76,12 @@ def sheet(agent, name, state="idle", tool=None, walk=False, warmup=40):
             if walk:
                 pet.walk_dir = 1
                 pet.steps += 2
+            if chute:
+                pet.chute_t += 2         # the app sways it every 25 ms render tick
+            if pet.chute_fold > 0:
+                pet.chute_fold -= 0.12   # as App.physics folds it, two ticks per update
+                if pet.chute_fold <= 0:
+                    pet.stow_chute()
         frame = cairo.ImageSurface(cairo.FORMAT_ARGB32, FW, FH)
         cp.draw_pet(pet, cairo.Context(frame), SCALE)
         cr.set_source_surface(frame, i * FW, 0)

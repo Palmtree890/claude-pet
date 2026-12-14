@@ -50,6 +50,8 @@ MID = 16 * FLOAT_S     # pet window x -> middle of its body
 GRAVITY, MAX_FALL = 1.5, 38   # px per tick
 THROW_MAX = 60         # px per tick, the fastest the pet can be thrown
 AIR_DRAG = 0.985       # horizontal speed kept per tick in the air
+JET_SPEED = 14         # px per tick, top speed on the jetpack
+JUMP_CHANCE = 0.0015   # per tick while idle on something: a jump every ~20 s on average
 CHUTE_AFTER = 6        # ticks of free fall before the parachute opens
 CHUTE_FALL = 3.0       # px per tick under an open parachute
 TICK_MS = 25           # render tick; pet logic runs every other tick (50 ms)
@@ -349,6 +351,15 @@ class Pet:
         self.chute_fold = 0.0        # 1 -> 0 while it collapses after landing
         self.chute_t = 0             # ticks since it opened (for the sway)
         self.fly = (0, 1)            # where the eyes look while it flies through the air
+        self.jumping = False         # mid-jump to another window (arms up, no flailing)
+        self.crouch = 0              # ticks left of the crouch before a jump
+        self.wobble = 0              # ticks since its window last jerked (arms out for balance)
+        self.lean = 0.0              # radians it tips over on its feet (a spring, driven by its window)
+        self.lean_v = 0.0
+        self.bounce = 0.0            # sprite px its body sags (+) or lifts (-) when the window jolts
+        self.bounce_v = 0.0
+        self.surprise = 0            # ticks left of the "!" when its window vanished
+        self.jet = 0.0               # jetpack: 0 stowed .. 1 firing
         self.steps = 0
 
         # what Claude is up to (for the island)
@@ -570,6 +581,9 @@ class Pet:
         self.chute = self.chute_fold = 0.0
         self.chute_t = 0
         self.fly = (0, 1)
+        self.jumping = False
+        self.crouch = 0
+        self.jet = 0.0
 
     def bump(self, sx, sy):
         """A little puff where the flying pet hits the edge of the screen."""
@@ -582,6 +596,7 @@ class Pet:
 
     def thud(self):
         self.airborne = False
+        self.jumping = False
         if self.chute > 0:
             self.chute_fold = 1.0     # the canopy flops down behind the pet
         for i in range(6):
@@ -589,6 +604,23 @@ class Pet:
             self.particles.append({"kind": "spark", "x": 16 + side * random.uniform(4, 7), "y": 20,
                                    "vx": side * random.uniform(0.15, 0.3), "vy": -random.uniform(0.02, 0.1),
                                    "life": 9, "max": 9, "color": (0.85, 0.85, 0.85)})
+
+    @property
+    def groggy(self):
+        """Woken by a jolt and about to doze off again."""
+        return bool(self.until) and self.until[1] == "sleeping"
+
+    def wake(self):
+        """Picked up, dropped or launched: nobody sleeps through that."""
+        if self.state == "sleeping" or self.groggy:
+            self.set_state("idle")
+            self.blink = 0
+
+    def startle(self):
+        """Its window got shaken: a sleeping pet wakes for a moment, then goes back to sleep."""
+        if self.state == "sleeping" or self.groggy:
+            self.set_state("idle", duration=2.5, then="sleeping")
+            self.look_until = 0
 
     def poke(self):
         self.last_event = time.monotonic()
@@ -608,7 +640,8 @@ class Pet:
             self.set_state(self.pending[1])
         if self.state in ("thinking", "working", "waiting") and now - self.last_event > STALE_AFTER:
             self.set_state("idle")
-        if self.state == "idle" and now - max(self.state_since, self.last_event) > SLEEP_AFTER:
+        if self.state == "idle" and now - max(self.state_since, self.last_event) > SLEEP_AFTER \
+                and not self.airborne:       # never dozes off mid-air
             self.set_state("sleeping")
 
         if self.blink > 0:
@@ -708,7 +741,32 @@ def bubble(cr, x, y, w, h):
     px(cr, x + 0.5, y + 0.5, w - 1, h - 1, WHITE)
 
 
+LEAN_FILTER = cairo.FILTER_BILINEAR
+
+
 def draw_pet(pet, cr, scale, shadow=True):
+    """Draw the pet; when it is tipping over on a moving window, draw it leaning on its feet."""
+    if abs(pet.lean) < 0.01 or pet.airborne:
+        return draw_pet_upright(pet, cr, scale, shadow)
+    global S
+    S = scale
+    if shadow:
+        px(cr, 10, 21, 12, 1, SHADOW)
+    tmp = cairo.ImageSurface(cairo.FORMAT_ARGB32, math.ceil(GW * scale), math.ceil(GH * scale))
+    draw_pet_upright(pet, cairo.Context(tmp), scale, shadow=False)
+    # like a box on a moving floor it tips over the outer edge of one foot; the other foot lifts
+    fx = (21 if pet.lean > 0 else 11) if pet.agent not in LOGO_SOURCES else (22 if pet.lean > 0 else 10)
+    cr.save()
+    cr.translate(fx * scale, 21 * scale)
+    cr.rotate(pet.lean)
+    cr.translate(-fx * scale, -21 * scale)
+    cr.set_source_surface(tmp, 0, 0)
+    cr.get_source().set_filter(LEAN_FILTER)
+    cr.paint()
+    cr.restore()
+
+
+def draw_pet_upright(pet, cr, scale, shadow=True):
     global S, BODY, BODY_HI, BODY_DK, EYE
     S = scale
     BODY, BODY_HI, BODY_DK, EYE = PALETTES.get(pet.agent, PALETTES["claude"])
@@ -729,13 +787,16 @@ def draw_pet(pet, cr, scale, shadow=True):
     breathe = 0.5 if (st in ("idle", "sleeping") and (f // (22 if st == "sleeping" else 14)) % 2) else 0
     if pet.walk_dir:
         breathe = 0.5 * ((pet.steps // 4) % 2)     # bob with each step
-    by = jy + breathe
+    by = jy + breathe + (1.0 if pet.crouch else 0)  # crouch before a jump
+    by += round(pet.bounce * 2) / 2                 # jolted up or down by its window
 
-    if shadow:
+    if shadow and not pet.airborne:   # no ground under it in mid-air
         sw = 12 - abs(jy) * 1.5
         px(cr, 16 - sw / 2 + dx, 21, sw, 1, SHADOW)
     if pet.chute > 0:
         draw_chute(pet, cr, dx, by)
+    if pet.jet > 0:
+        draw_jetpack(pet, cr, dx, by)
     if st == "working":
         draw_laptop(pet, cr)
     logo = pet.agent in LOGO_SOURCES and logo_surface(pet.agent, max(1, round(12 * S))) is not None
@@ -772,6 +833,9 @@ def draw_pet(pet, cr, scale, shadow=True):
     elif st == "error":
         bubble(cr, 24, 1, 4, 7)
         bitmap(cr, "!", 25.5, 2, 1, RED)
+    if pet.surprise and st != "error" and pet.chute < 0.5:
+        bubble(cr, 24, 1, 4, 7)
+        bitmap(cr, "!", 25.5, 2, 1, INK)
 
     for p in pet.particles:
         a = min(1.0, p["life"] / (p["max"] * 0.5))
@@ -790,6 +854,22 @@ def draw_pet(pet, cr, scale, shadow=True):
     for h in pet.hearts:
         a = min(1.0, h["life"] / (h["max"] * 0.5))
         bitmap(cr, "heart", h["x"], h["y"], 0.5, BLUSH, a)
+
+
+def draw_jetpack(pet, cr, dx, by):
+    """Two little tanks behind the pet with flickering flames under them."""
+    f, a = pet.frame, min(1.0, pet.jet)
+    metal, shine, dark = (0.62, 0.64, 0.70), (0.85, 0.87, 0.91), (0.36, 0.37, 0.42)
+    for tx in (7 + dx, 23 + dx):
+        px(cr, tx, 11 + by, 2, 6, metal)
+        px(cr, tx, 11 + by, 0.5, 6, shine)
+        px(cr, tx, 10.5 + by, 2, 0.5, dark)
+        px(cr, tx + 0.25, 17 + by, 1.5, 1, dark)            # nozzle
+        n = 2.5 + 1.5 * a + (0.5 if (f + (tx > 16)) % 2 else 0)
+        y0 = 18 + by
+        px(cr, tx + 0.25, y0, 1.5, n * 0.6, (1.0, 0.55, 0.15, 0.95))   # flame: orange outside,
+        px(cr, tx + 0.5, y0, 1, n, (1.0, 0.80, 0.25, 0.9))              # yellow core
+        px(cr, tx + 0.75, y0, 0.5, n * 0.5, (1.0, 0.97, 0.80, 0.95))    # white-hot centre
 
 
 def draw_chute(pet, cr, dx, by):
@@ -922,9 +1002,14 @@ def draw_face(pet, cr, dx, by):
     elif st == "waiting":
         lx, ly = 0.5, -0.5
     lx, ly = lx * 0.5, ly * 0.5
+    alarmed = pet.surprise or (abs(pet.lean) > 0.18 and st != "sleeping")
+    if alarmed:
+        lx, ly = (0, -0.5) if pet.surprise else (-1 if pet.lean > 0 else 1, 0)   # looks where it's tipping from
     for ex in (ex1, ex2):
         x, y = ex + lx, ey + ly
-        if st == "sleeping":
+        if alarmed:                      # wide-eyed
+            px(cr, x - 0.25, y - 0.5, 1.5, 2.5, EYE)
+        elif st == "sleeping":
             px(cr, ex - 0.5, ey + 1.5, 2, 0.5, EYE)
         elif st == "happy":
             px(cr, ex - 0.5, ey + 1, 0.5, 0.5, EYE)
@@ -938,7 +1023,6 @@ def draw_face(pet, cr, dx, by):
             px(cr, x, y + 1.5, 1, 0.5, EYE)
         elif st == "waiting":
             px(cr, x - 0.25, y - 0.25, 1.5, 2.5, EYE)
-            px(cr, x + 0.5, y, 0.5, 0.5, WHITE)
         else:
             px(cr, x, y, 1, 2, EYE)
     if st == "happy" or pet.hearts:
@@ -952,12 +1036,22 @@ def draw_arms(pet, cr, dx, by):
     st, f = pet.state, pet.frame
     y = 14 + by
     L, R = 8 + dx, 22 + dx
-    if pet.airborne and pet.chute >= 0.5:   # hanging on to the parachute lines
+    if pet.wobble and not pet.airborne:    # arms out for balance, windmilling when it tips hard
+        spin = abs(pet.lean) > 0.14 and (f // 2) % 2
+        up_l = 1.0 if (pet.lean > 0) != bool(spin) else -0.5
+        px(cr, L - 1.5, y - 1 - up_l, 3, 1, BODY)
+        px(cr, L - 1.5, y - 1 - up_l * 0.5, 1, 1, BODY)
+        px(cr, R + 0.5, y - 1 + up_l, 3, 1, BODY)
+        px(cr, R + 2.5, y - 1 + up_l * 0.5, 1, 1, BODY)
+    elif pet.airborne and (pet.chute >= 0.5 or pet.jumping):   # hanging on to the lines, or leaping
         px(cr, L + 1, y - 1, 1, 1, BODY)
         px(cr, L, y - 3, 1, 2.5, BODY)
         px(cr, R, y - 1, 1, 1, BODY)
         px(cr, R + 1, y - 3, 1, 2.5, BODY)
-    elif pet.airborne:   # flailing
+    elif pet.jet > 0:                    # holding on to the jetpack straps
+        px(cr, L + 0.5, y - 0.5, 1.5, 1.5, BODY)
+        px(cr, R, y - 0.5, 1.5, 1.5, BODY)
+    elif pet.airborne or pet.surprise:   # flailing
         flap = 0.5 if (f // 2) % 2 else 0
         px(cr, L + 1, y - 1, 1, 1, BODY)
         px(cr, L - flap, y - 3, 1, 2.5, BODY)
@@ -1094,6 +1188,10 @@ def set_autostart(on):
                  f"Exec=/usr/bin/env python3 {os.path.abspath(__file__)}\n"
                  "Icon=applications-games\nTerminal=false\nCategories=Utility;\n"
                  "X-GNOME-Autostart-enabled=true\n")
+
+
+def p_mode(p):
+    return p["mode"] if p else None
 
 
 def workarea_for(x, y):
@@ -1499,6 +1597,7 @@ class App:
             self.docked = False
             self.phys = None
             self.pet.airborne = True
+            self.pet.wake()
             self.petwin.show_all()
         if d["mode"] == "pet-out":
             self.track(d, ev)
@@ -1560,6 +1659,7 @@ class App:
             self.pet.airborne = True
             self.pet.walk_dir = 0
             self.pet.stow_chute()
+            self.pet.wake()
             self.track(d, ev)
             self.petwin.move(int(d["wx"] + ddx), int(d["wy"] + ddy))
             self.hover = self.over_island(ev.x_root, ev.y_root)   # island lights up as a drop target
@@ -1592,6 +1692,8 @@ class App:
         self.pet.airborne = False
         self.pet.walk_dir = 0
         self.pet.stow_chute()
+        self.pet.lean = self.pet.lean_v = self.pet.bounce = self.pet.bounce_v = 0.0
+        self.pet.wobble = 0
         self.petwin.hide()
         self.pet.start_hop(8)
         self.pet.spawn_hearts(1)
@@ -1636,7 +1738,7 @@ class App:
         if self.docked:
             item("Let the pet roam", self.undock)
         else:
-            item("Put the pet back in the island", self.dock)
+            item("Put the pet back in the island", self.fly_home)
         if self.hidden:
             item("Show island", lambda: self.set_hidden(False))
         else:
@@ -1673,7 +1775,9 @@ class App:
         check("Start at login", autostart_enabled(), set_autostart)
         check("Open the island when an agent needs you", *option("peek"))
         check("Pet strolls around", *option("walk"))
+        check("Pet jumps between windows", *option("jump"))
         check("Parachute when falling", *option("parachute"))
+        check("Jetpack", *option("jetpack"))
 
         sizes = Gtk.Menu()
         group = None
@@ -1723,7 +1827,7 @@ class App:
         """Stroll back and forth along whatever the pet is standing on, when idle."""
         pet = self.pet
         cur = p["x"]
-        if pet.state != "idle" or pet.hop > 0 or hi - lo < 4 or not self.cfg.get("walk", True):
+        if pet.state != "idle" or pet.hop > 0 or hi - lo < 4 or not self.cfg.get("walk", True) or pet.groggy:
             pet.walk_dir = 0
             return
         if not pet.walk_dir:
@@ -1782,6 +1886,7 @@ class App:
         self.phys = {"mode": "fall", "x": float(x), "y": float(y), "vx": vx, "vy": vy, "t": 0}
         self.pet.airborne = True
         self.pet.stow_chute()
+        self.pet.wake()
 
     def surfaces(self):
         """Visible app windows on this workspace, bottom to top, in logical px."""
@@ -1808,6 +1913,10 @@ class App:
             pet.chute_fold -= 0.06
             if pet.chute_fold <= 0:
                 pet.stow_chute()
+        pet.wobble = max(0, pet.wobble - 1)
+        pet.surprise = max(0, pet.surprise - 1)
+        if p_mode(self.phys) != "perch":          # off the window: straighten up
+            pet.lean = pet.lean_v = pet.bounce = pet.bounce_v = 0.0
         p = self.phys
         if p is None or self.docked or (self.drag and self.drag.get("mode") in ("float", "pet-out")):
             return
@@ -1816,23 +1925,40 @@ class App:
         floor = g.y + g.height
         wins = self.surfaces()
 
+        if p["mode"] == "jet":
+            self.jet_step(p, wins)
+            return
+        if p["mode"] == "hang":                # its window just vanished: a cartoon pause, then down
+            p["hang"] -= 1
+            if p["hang"] <= 0:
+                self.drop()
+                pet.surprise = 16
+            return
         if p["mode"] == "perch":
             win = next((w for w in wins if w[0] == p["xid"]), None)
             if win is None or win[2] < g.y + FEET * 0.6:     # closed, minimized, or too high up
-                self.drop()
+                p.update(mode="hang", hang=12)
+                pet.wake()
+                pet.surprise, pet.walk_dir, pet.crouch = 24, 0, 0
+                p.pop("jump_to", None)
                 return
             _, x, y, w, h = win
+            self.sway(p, x, y)
+            if not pet.wobble and not pet.groggy and self.maybe_jump(p, wins, g):
+                return
             self.walk(p, x + 8 - MID, x + w - 8 - MID)
             nx = min(max(x + p["rel"], x + 8 - MID), x + w - 8 - MID)
             p["x"], p["y"] = nx, y - FEET
         elif p["mode"] == "ground":
+            if self.maybe_jump(p, wins, g):
+                return
             self.walk(p, g.x - 7 * FLOAT_S, g.x + g.width - 25 * FLOAT_S)
             p["x"] = min(max(p["x"], g.x - 7 * FLOAT_S), g.x + g.width - 25 * FLOAT_S)
             p["y"] = floor - FEET
         else:
             if p["vy"] > 0:
                 p["t"] = p.get("t", 0) + 1     # counts only the way down, so a throw opens it after the top
-            if p["t"] > CHUTE_AFTER and self.cfg.get("parachute", True):   # long enough a drop: pop the parachute
+            if p["t"] > CHUTE_AFTER and self.cfg.get("parachute", True) and not p.get("jump"):   # long enough a drop: pop the parachute
                 pet.chute = min(1.0, pet.chute + 0.12)
                 pet.chute_t += 1
             p["vy"] = min(p["vy"] + GRAVITY, MAX_FALL)
@@ -1853,7 +1979,8 @@ class App:
             feet0, feet1 = p["y"] + FEET, p["y"] + FEET + p["vy"]
             land = None
             for i, (xid, x, y, w, h) in enumerate(wins):
-                if not (feet0 < y <= feet1 and x + 8 <= fx <= x + w - 8 and y > g.y + FEET * 0.6):
+                if not (feet0 < y <= feet1 and x + 8 <= fx <= x + w - 8 and y > g.y + FEET * 0.6) \
+                        or xid == p.get("from"):
                     continue
                 covered = any(ox <= fx <= ox + ow and oy <= y + 2 <= oy + oh
                               for (_, ox, oy, ow, oh) in wins[i + 1:])
@@ -1879,7 +2006,8 @@ class App:
         if abs(vx) < 0.05:
             p["vx"] = 0.0
             return
-        vx *= AIR_DRAG * (0.9 if self.pet.chute > 0.5 else 1.0)   # the canopy catches the air
+        if not p.get("jump"):                  # a jump is aimed, so it keeps its speed
+            vx *= AIR_DRAG * (0.9 if self.pet.chute > 0.5 else 1.0)   # the canopy catches the air
         nx = p["x"] + vx
         edge = nx + (24 if vx > 0 else 8) * FLOAT_S            # leading side of the body
         if not self.on_a_screen(edge, p["y"] + 14 * FLOAT_S):
@@ -1887,6 +2015,164 @@ class App:
             self.pet.bump(1 if vx < 0 else -1, 0)
             nx = p["x"]
         p["x"], p["vx"] = nx, vx
+
+    def sway(self, p, x, y):
+        """The pet rides its window like a body on a moving platform: when the window speeds up
+        it tips back, when it stops it tips forward, then it sways and settles (a damped spring)."""
+        pet = self.pet
+        last = p.get("last", (x, y))
+        p["last"] = (x, y)
+        ox, oy = p.get("wv", (0.0, 0.0))              # smoothed window speed, px per tick
+        vx = ox + (x - last[0] - ox) * 0.5
+        vy = oy + (y - last[1] - oy) * 0.5
+        p["wv"] = (vx, vy)
+        ax, ay = vx - ox, vy - oy                     # ... and how hard it is speeding up
+        pet.lean_v += -0.09 * pet.lean - 0.16 * pet.lean_v - 0.009 * ax
+        pet.lean = max(-0.4, min(0.4, pet.lean + pet.lean_v))
+        pet.bounce_v += -0.15 * pet.bounce - 0.25 * pet.bounce_v - 0.04 * ay
+        pet.bounce = max(-1.5, min(1.5, pet.bounce + pet.bounce_v))
+        if abs(pet.lean) < 0.004 and abs(pet.lean_v) < 0.002:
+            pet.lean = pet.lean_v = 0.0
+        if abs(pet.bounce) < 0.05 and abs(pet.bounce_v) < 0.02:
+            pet.bounce = pet.bounce_v = 0.0
+        if math.hypot(ax, ay) > 1.0 or math.hypot(vx, vy) > 3:   # being shaken about
+            if not pet.wobble:
+                pet.startle()
+            pet.wobble, pet.walk_dir = 16, 0
+        elif abs(pet.lean) > 0.05:
+            pet.wobble = max(pet.wobble, 4)
+
+    def maybe_jump(self, p, wins, g):
+        """Now and then, an idle pet crouches and leaps to another window top (or the floor).
+        Returns True while it is busy crouching or has just taken off."""
+        pet = self.pet
+        if "jump_to" not in p:
+            if (pet.walk_dir or pet.state != "idle" or pet.hop > 0 or not self.cfg.get("jump", True) or pet.groggy
+                    or random.random() >= JUMP_CHANCE):
+                return False
+            target = self.pick_jump(p, wins, g)
+            if target is None:
+                return False
+            p["jump_to"] = target
+            pet.crouch = 8
+            return True
+        if pet.state != "idle":                # got busy: forget the jump
+            p.pop("jump_to")
+            pet.crouch = 0
+            return False
+        pet.crouch -= 1
+        if pet.crouch > 0:
+            return True
+        tx, ty, txid = p.pop("jump_to")
+        if txid is not None and p["y"] + FEET - ty > 220:   # too high to jump: fire up the jetpack
+            self.take_off(txid, tx)
+            pet.crouch = 0
+            return True
+        origin = p.get("xid") if p["mode"] == "perch" else None
+        fx, feet = p["x"] + MID, p["y"] + FEET
+        apex = min(feet, ty) - 50
+        t_up = math.sqrt(2 * (feet - apex) / GRAVITY)
+        t_down = math.sqrt(2 * (ty - apex) / GRAVITY)
+        self.drop((tx - fx) / (t_up + t_down), -GRAVITY * t_up)
+        self.phys["jump"] = True
+        self.phys["from"] = origin             # don't land straight back on the window it left
+        pet.jumping = True
+        pet.crouch = 0
+        return True
+
+    def pick_jump(self, p, wins, g):
+        """A spot to land on: the visible top of another window within reach, or the floor."""
+        fx, feet = p["x"] + MID, p["y"] + FEET
+        floor = g.y + g.height
+        options = []
+        for i, (xid, x, y, w, h) in enumerate(wins):
+            if xid == p.get("xid") or w < 140 or not (g.y + FEET * 0.6 < y < floor - 40):
+                continue
+            tx = min(max(fx, x + 40), x + w - 40)
+            dist, rise = abs(tx - fx), feet - y
+            if not (60 <= dist <= 450 and -500 <= rise <= (650 if self.cfg.get("jetpack", True) else 220)):
+                continue
+            if any(ox <= tx <= ox + ow and oy <= y + 2 <= oy + oh for (_, ox, oy, ow, oh) in wins[i + 1:]):
+                continue                       # that spot is hidden under another window
+            options.append((tx, y, xid))
+        if p["mode"] == "perch" and feet < floor - 120:   # hop down to the floor beside the window
+            win = next((w for w in wins if w[0] == p.get("xid")), None)
+            if win is not None:
+                for tx in (win[1] - 70, win[1] + win[3] + 70):
+                    if g.x + 40 < tx < g.x + g.width - 40 and abs(tx - fx) <= 450:
+                        options.append((tx, floor, None))
+        return random.choice(options) if options else None
+
+    def take_off(self, xid=None, tx=None, home=False):
+        """Fly with the jetpack, to a window top (xid, landing x tx) or home to the island."""
+        p = self.phys
+        if p is None:
+            return
+        win = next((w for w in self.surfaces() if w[0] == xid), None)
+        self.phys = {"mode": "jet", "x": p["x"], "y": p["y"], "vx": 0.0, "vy": -3.0, "home": home,
+                     "xid": xid, "rel": (tx - win[1]) if win else 0.0}
+        pet = self.pet
+        pet.walk_dir, pet.crouch = 0, 0
+        pet.airborne = True
+        pet.stow_chute()
+        pet.wake()
+        pet.jet = 0.2
+
+    def fly_home(self):
+        """Put the pet back in the island: by jetpack, when it's out and the jetpack is on."""
+        if self.docked or self.phys is None or not self.cfg.get("jetpack", True):
+            self.dock()
+            return
+        if self.hidden:
+            self.set_hidden(False)
+        self.take_off(home=True)
+
+    def jet_target(self, p, wins):
+        """Where the jetpack is headed, as a pet window position; None if the window went away."""
+        if p["home"]:
+            ix, iy = self.island.get_position()
+            x, y, s = self.pet_place()
+            return ix + x + 16 * s - 16 * FLOAT_S, iy + y + 14 * s - 14 * FLOAT_S
+        win = next((w for w in wins if w[0] == p["xid"]), None)
+        if win is None:
+            return None
+        _, x, y, w, h = win
+        return min(max(x + p["rel"], x + 8 - MID), x + w - 8 - MID), y - FEET - 1
+
+    def jet_step(self, p, wins):
+        pet = self.pet
+        pet.jet = min(1.0, pet.jet + 0.15)
+        target = self.jet_target(p, wins)
+        if target is None:                    # its window went away mid-flight: just fall
+            vx, vy = p["vx"], p["vy"]
+            self.drop(vx, vy)
+            pet.jet = 0.0
+            return
+        tx, ty = target
+        if not p["home"] and not p.get("over"):   # first get above the window, then settle onto it
+            if math.hypot(tx - p["x"], ty - 50 - p["y"]) < 14:
+                p["over"] = True
+            else:
+                ty -= 50
+        ddx, ddy = tx - p["x"], ty - p["y"]
+        dist = math.hypot(ddx, ddy)
+        if dist < 4 and (p["home"] or p.get("over")):   # arrived
+            pet.jet = 0.0
+            if p["home"]:
+                self.dock()
+                return
+            p.update(x=tx, y=ty)
+            self.drop(0.0, 1.0)               # settles onto the window top next tick
+            return
+        speed = min(JET_SPEED, dist * 0.12 + 1)
+        p["vx"] += (ddx / dist * speed - p["vx"]) * 0.18
+        p["vy"] += (ddy / dist * speed - p["vy"]) * 0.18
+        p["x"] += p["vx"]
+        p["y"] += p["vy"]
+        pet.fly = (max(-1, min(1, round(p["vx"] / 6))), 1 if p["vy"] > 3 else (-1 if p["vy"] < -3 else 0))
+        pos = (int(round(p["x"])), int(round(p["y"])))
+        if pos != tuple(self.petwin.get_position()):
+            self.petwin.move(*pos)
 
     @staticmethod
     def on_a_screen(x, y):

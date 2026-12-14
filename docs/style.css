@@ -144,6 +144,8 @@ pre code { font-size: inherit; }
 .sprite[data-sheet="error"] { background-image: url(assets/claude/pet-error.png); }
 .sprite[data-sheet="sleeping"] { background-image: url(assets/claude/pet-sleeping.png); }
 .sprite[data-sheet="walk"] { background-image: url(assets/claude/pet-walk.png); }
+.sprite[data-sheet="parachute"] { background-image: url(assets/claude/pet-parachute.png); }
+.sprite[data-sheet="land"] { background-image: url(assets/claude/pet-land.png); }
 
 .look { display: flex; align-items: center; gap: 0.25rem; }
 .mini {
@@ -183,6 +185,7 @@ main > section + section { border-top: 1px solid var(--rule); margin-top: 2.5rem
 
 .roam { display: grid; grid-template-columns: 260px 1fr; gap: 1.75rem; align-items: start; margin-top: 1.25rem; }
 .window { position: relative; padding-top: 74px; }
+.window.has-sky { padding-top: 190px; }   /* room for the parachute to drift down */
 .window-bar {
   display: flex; gap: 6px; align-items: center;
   height: 26px; padding: 0 10px;
@@ -191,6 +194,10 @@ main > section + section { border-top: 1px solid var(--rule); margin-top: 2.5rem
 .window-bar i { width: 9px; height: 9px; border-radius: 50%; background: #7d84a6; }
 .window-body { display: block; height: 130px; background: #fff; border: 1px solid #c4c9de; border-top: 0; }
 .walker { position: absolute; top: -10px; left: 26px; }
+.has-sky .walker { top: 106px; }
+.walker.aloft { transform: translateY(-110px); }
+.walker.drifting { animation: drift 2.4s linear both; }
+@keyframes drift { from { transform: translateY(-110px); } to { transform: translateY(0); } }
 
 .table-wrap { overflow-x: auto; margin: 1rem 0 1.25rem; }
 table { border-collapse: collapse; width: 100%; font-size: 1rem; }

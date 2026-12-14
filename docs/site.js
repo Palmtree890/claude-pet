@@ -36,11 +36,39 @@
     li.addEventListener("focus", () => play(s));
     li.addEventListener("blur", () => stop(s));
   });
+  // the roaming pet parachutes onto the window, folds its canopy, then strolls
   const walker = document.querySelector(".walker");
   if (walker) {
     const roam = walker.closest(".roam");
-    roam.addEventListener("mouseenter", () => play(walker));
-    roam.addEventListener("mouseleave", () => stop(walker));
+    const DROP_MS = FRAMES * FRAME_MS;   // one sheet each for the drift and the landing
+    let timers = [];
+    // at rest it hangs in the sky under its parachute; with reduced motion it just stands on the window
+    const reset = () => {
+      timers.forEach(clearTimeout);
+      timers = [];
+      stop(walker);
+      walker.classList.remove("drifting");
+      walker.classList.toggle("aloft", !reduce);
+      setSheet(walker, reduce ? "walk" : "parachute");
+      setFrame(walker, 0);
+    };
+    const step = (sheet, drifting) => {
+      stop(walker);
+      walker.classList.remove("aloft");
+      setSheet(walker, sheet);
+      walker.classList.toggle("drifting", drifting);
+      setFrame(walker, 0);
+      play(walker);
+    };
+    roam.addEventListener("mouseenter", () => {
+      if (reduce) return;
+      reset();
+      step("parachute", true);
+      timers.push(setTimeout(() => step("land", false), DROP_MS));
+      timers.push(setTimeout(() => step("walk", false), 2 * DROP_MS));
+    });
+    roam.addEventListener("mouseleave", reset);
+    reset();
   }
 
   // ---- the island demo ------------------------------------------------------
