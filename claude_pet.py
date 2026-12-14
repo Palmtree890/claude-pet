@@ -1057,6 +1057,32 @@ def save_config(cfg):
         json.dump(cfg, fh)
 
 
+AUTOSTART_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")),
+                              "autostart", "claude-pet.desktop")
+PET_SIZES = (("Small", 3), ("Normal", 4), ("Large", 5), ("Huge", 6))
+
+
+def autostart_enabled():
+    return os.path.exists(AUTOSTART_FILE)
+
+
+def set_autostart(on):
+    """Write or remove the same login entry that install.sh makes."""
+    if not on:
+        try:
+            os.remove(AUTOSTART_FILE)
+        except FileNotFoundError:
+            pass
+        return
+    os.makedirs(os.path.dirname(AUTOSTART_FILE), exist_ok=True)
+    with open(AUTOSTART_FILE, "w") as fh:
+        fh.write("[Desktop Entry]\nType=Application\nName=Claude Pet\n"
+                 "Comment=A tiny Claude that reacts to Claude Code\n"
+                 f"Exec=/usr/bin/env python3 {os.path.abspath(__file__)}\n"
+                 "Icon=applications-games\nTerminal=false\nCategories=Utility;\n"
+                 "X-GNOME-Autostart-enabled=true\n")
+
+
 def workarea_for(x, y):
     display = Gdk.Display.get_default()
     mon = display.get_monitor_at_point(int(x), int(y)) or display.get_primary_monitor() or display.get_monitor(0)
@@ -1097,8 +1123,13 @@ def clear(cr):
 # ---- the app ----------------------------------------------------------------
 class App:
     def __init__(self, pet):
+        global FLOAT_S, FEET, MID
         self.pet = pet
         self.cfg = load_config()
+        self.restart = False   # main() re-runs the program after Gtk.main() returns
+        size = self.cfg.get("pet_size", 4)
+        FLOAT_S = size if size in dict((v, k) for k, v in PET_SIZES) else 4
+        FEET, MID = 21 * FLOAT_S, 16 * FLOAT_S
         self.docked = not self.cfg.get("pet_floating", False)
 
         # island
@@ -1212,7 +1243,8 @@ class App:
         if self.ticks % 2 == 0:
             self.pet.update()
         now = time.monotonic()
-        want = self.pinned or (self.hover and now - self.hover_since > 0.25) or now < self.pet.peek_until \
+        peek = now < self.pet.peek_until and self.cfg.get("peek", True)
+        want = self.pinned or (self.hover and now - self.hover_since > 0.25) or peek \
             or (self.drag is not None and self.drag.get("expanded"))
         if self.hover and not want and now - self.left_at < 0.35:
             want = True
@@ -1597,10 +1629,68 @@ class App:
                  lambda: setattr(self, "pinned", not self.pinned))
             item("Hide island", lambda: self.set_hidden(True))
         item("Move island back to top center", self.reset_island)
+        sm = Gtk.MenuItem(label="Settings")
+        sm.set_submenu(self.settings_menu())
+        menu.append(sm)
         menu.append(Gtk.SeparatorMenuItem())
+        item("Restart Claude Pet", self.do_restart)
         item("Quit Claude Pet", Gtk.main_quit)
         menu.show_all()
         menu.popup_at_pointer(ev)
+
+    def settings_menu(self):
+        menu = Gtk.Menu()
+
+        def check(label, active, cb):
+            mi = Gtk.CheckMenuItem(label=label)
+            mi.set_active(active)
+            mi.connect("toggled", lambda w: cb(w.get_active()))
+            menu.append(mi)
+
+        def option(key, default=True):
+            def set_(on):
+                self.cfg[key] = on
+                save_config(self.cfg)
+                if key == "walk" and not on:
+                    self.pet.walk_dir = 0
+            return self.cfg.get(key, default), set_
+
+        check("Start at login", autostart_enabled(), set_autostart)
+        check("Open the island when an agent needs you", *option("peek"))
+        check("Pet strolls around", *option("walk"))
+        check("Parachute when falling", *option("parachute"))
+
+        sizes = Gtk.Menu()
+        group = None
+        for name, val in PET_SIZES:
+            mi = Gtk.RadioMenuItem.new_with_label_from_widget(group, name)
+            group = group or mi
+            mi.set_active(val == FLOAT_S)
+            mi.connect("toggled", lambda w, val=val: w.get_active() and val != FLOAT_S and self.set_pet_size(val))
+            sizes.append(mi)
+        zm = Gtk.MenuItem(label="Roaming pet size (restarts)")
+        zm.set_submenu(sizes)
+        menu.append(zm)
+
+        menu.append(Gtk.SeparatorMenuItem())
+        mi = Gtk.MenuItem(label="Open settings folder")
+        mi.connect("activate", lambda *_: (os.makedirs(CONFIG_DIR, exist_ok=True),
+                                           Gtk.show_uri_on_window(None, "file://" + CONFIG_DIR, Gdk.CURRENT_TIME)))
+        menu.append(mi)
+        return menu
+
+    def set_pet_size(self, val):
+        self.cfg["pet_size"] = val
+        save_config(self.cfg)
+        GLib.idle_add(self.do_restart)   # after the menu has closed
+
+    def do_restart(self):
+        if self.phys is not None and not self.docked:
+            self.cfg["pet"] = [int(self.phys["x"]), int(self.phys["y"])]
+        save_config(self.cfg)
+        self.restart = True
+        Gtk.main_quit()
+        return False
 
     def reset_island(self):
         self.island.move(*self.island_default())
@@ -1618,7 +1708,7 @@ class App:
         """Stroll back and forth along whatever the pet is standing on, when idle."""
         pet = self.pet
         cur = p["x"]
-        if pet.state != "idle" or pet.hop > 0 or hi - lo < 4:
+        if pet.state != "idle" or pet.hop > 0 or hi - lo < 4 or not self.cfg.get("walk", True):
             pet.walk_dir = 0
             return
         if not pet.walk_dir:
@@ -1703,7 +1793,7 @@ class App:
             p["y"] = floor - FEET
         else:
             p["t"] = p.get("t", 0) + 1
-            if p["t"] > CHUTE_AFTER:           # long enough a drop: pop the parachute
+            if p["t"] > CHUTE_AFTER and self.cfg.get("parachute", True):           # long enough a drop: pop the parachute
                 pet.chute = min(1.0, pet.chute + 0.12)
                 pet.chute_t += 1
             p["vy"] = min(p["vy"] + GRAVITY, MAX_FALL)
@@ -1800,6 +1890,9 @@ def main():
     pet.peek_until = time.monotonic() + 2.5     # say hello
     Gtk.main()
     server.shutdown()
+    server.server_close()   # free the port for the restarted copy
+    if app.restart:
+        os.execv(sys.executable, [sys.executable, os.path.abspath(__file__)] + sys.argv[1:])
 
 
 if __name__ == "__main__":

@@ -54,6 +54,8 @@ Each returns a list of Claude-style events, some of them internal: `_Invocation`
 
 **Persistence:** `~/.config/claude-pet/config.json` stores the island and pet positions and `pet_floating`.
 
+**Settings** (right-click → Settings, built by `App.settings_menu`): `peek`, `walk` and `parachute` are booleans in the config that default to true. `pet_size` (3–6, the value of `FLOAT_S`) is read in `App.__init__`, which also sets `FEET`/`MID`; changing it restarts the pet. "Start at login" writes or removes `~/.config/autostart/claude-pet.desktop` (`set_autostart`), matching what `install.sh` writes. Restart sets `app.restart`, quits GTK, and `main()` frees the port and then `os.execv`s itself.
+
 ## install_hooks.py
 
 Hooks always forward stdin to `curl -m 1`. They must never block the agent or change its decisions.
